@@ -1,63 +1,7 @@
 # ProjectMentor
 
-Desktop app that interviews a student innovation team and recommends project directions that fit that team.
+Desktop mock for student innovation teams: interview, confirm a team profile, then show three locally generated project directions. The app does not write the business plan.
 
-The home screen says:
+Develop with `npm install`, `npm install --prefix frontend`, and `npm run desktop:dev`. Packaging static-exports the frontend before Electron Forge.
 
-> 我是你的 AI 创新创业导师。我不会直接帮你写商业计划书。我会先了解你的团队，然后推荐真正适合你们的项目方向。
-
-**Status: work in progress.** The app in this repo is a desktop mock. Interview replies and project directions come from local fallbacks.
-
-## Run
-
-You need Node.js and npm. The committed lockfiles are `package-lock.json` (repo root and `frontend/`). Electron opens a window; in development that window loads the Next.js app at `http://localhost:3000`.
-
-### npm
-
-```bash
-npm install
-npm install --prefix frontend
-npm run desktop:dev
-```
-
-### pnpm
-
-```bash
-pnpm install
-pnpm install --dir frontend
-pnpm run desktop:dev
-```
-
-`desktop:dev` runs `npm --prefix frontend run dev`, waits until `http://localhost:3000` responds, then starts Electron with `electron-forge start`. Keep npm on your `PATH` when you launch that script with pnpm.
-
-### Package
-
-```bash
-npm run desktop:package
-```
-
-That builds the Next.js static export and runs `electron-forge package`. `npm run desktop:make` uses the same frontend build, then `electron-forge make` (Squirrel).
-
-## What the mock includes
-
-- **Home** (`/`): short introduction and a link to start the interview.
-- **Interview** (`/chat`): chat, a pending profile card (edit, move, or delete items, then confirm), and a team profile stored in `localStorage` under `projectmentor.teamProfile`.
-- **Recommendations** (`/recommendations`): three direction cards from the local fallback. You can expand a card and save a choice under `projectmentor.selectedProject`.
-
-The interview page links to recommendations after the profile has members and majors, skills, interests, a competition or target award, and a resource or time-and-budget entry.
-
-Profile sections: members and majors, skills, interests, competitions, resources, time and budget, target awards.
-
-## Still unfinished
-
-- The running UI uses local fallbacks. Electron IPC in `electron/ipc.ts` and `frontend/src/lib/rendererApi.ts` call `createLocalInterviewResult` and `createLocalRecommendationResult`.
-- `frontend/src/lib/ai/interviewProvider.ts` and `frontend/src/lib/ai/recommendationProvider.ts` can call an OpenAI-compatible `/chat/completions` endpoint when `AI_API_KEY`, `AI_BASE_URL`, and `AI_MODEL` are set and `AI_MOCK_MODE` is not `true`.
-- Handlers in `frontend/src/server/routes/` call those providers. No App Router route imports them, and `frontend/next.config.ts` sets `output: "export"`, so the desktop UI stays on the local fallbacks.
-- `frontend/.env.example` leaves the model settings empty and sets `AI_MOCK_MODE=true`.
-- `frontend/src/components/ProgressCard.tsx` is an empty, unused file.
-- The document title in `frontend/src/app/layout.tsx` is still the create-next-app default (`Create Next App`).
-- Saving a chosen direction only writes `localStorage`. There is no follow-up screen.
-
-## Other files in this repo
-
-`tools/course-monitor/` is a separate Tampermonkey userscript for a course-selection page. It is outside the desktop app. Install notes are in `tools/course-monitor/README.md`.
+`tools/course-monitor/` is a separate userscript and is not part of the desktop app.
