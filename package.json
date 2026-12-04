@@ -6,6 +6,7 @@
   "author": "ProjectMentor Team",
   "main": ".vite/build/main.js",
   "scripts": {
+    "check": "node --experimental-strip-types --test tests/*.test.mjs tests/*.test.ts",
     "desktop:dev": "concurrently --kill-others-on-fail \"npm --prefix frontend run dev\" \"wait-on http://localhost:3000 && electron-forge start\"",
     "desktop:package": "npm --prefix frontend run build && electron-forge package",
     "desktop:make": "npm --prefix frontend run build && electron-forge make"

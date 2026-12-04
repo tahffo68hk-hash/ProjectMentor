@@ -114,7 +114,7 @@
     }
   }
   function scanCurrentTab() { const active = textOf(document.querySelector("[role=tab][aria-selected=true], .el-tabs__item.is-active, .ant-tabs-tab-active")); const rows = scanRows(active || "Current tab"); renderPanel(); actOnRows(rows); }
-  function schedule() { if (timer) clearTimeout(timer); if (state.enabled && !state.stopped) timer = setTimeout(function () { location.reload(); }, 5000); }
+  function schedule() { if (timer) clearTimeout(timer); if (state.enabled && !state.stopped) timer = setTimeout(function () { location.reload(); }, 10000); }
   function startScan() {
     if (!state.enabled || state.stopped) return;
     if (scanStarted) return;

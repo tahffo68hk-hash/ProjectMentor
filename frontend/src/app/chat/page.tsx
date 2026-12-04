@@ -24,6 +24,7 @@ import type {
   TeamProfile as TeamProfileType,
   TeamProfileSectionKey,
 } from "@/types/chat";
+import { getRecommendationMissingFields } from "@/lib/recommendationGate";
 
 const teamProfileStorageKey = "projectmentor.teamProfile";
 
@@ -84,22 +85,6 @@ function isInterviewApiResponse(value: unknown): value is InterviewApiResponse {
     record.missingFields.every((item) => typeof item === "string") &&
     typeof record.interviewComplete === "boolean"
   );
-}
-
-function getRecommendationMissingFields(profile: TeamProfileType) {
-  const missingFields: string[] = [];
-
-  if (profile.membersAndMajors.length === 0) missingFields.push("成员与专业");
-  if (profile.skills.length === 0) missingFields.push("技能");
-  if (profile.interests.length === 0) missingFields.push("兴趣方向");
-  if (profile.competitions.length === 0 && profile.targetAwards.length === 0) {
-    missingFields.push("比赛或目标奖项");
-  }
-  if (profile.resources.length === 0 && profile.timeAndBudget.length === 0) {
-    missingFields.push("可用资源或时间预算");
-  }
-
-  return missingFields;
 }
 
 export default function ChatPage() {
