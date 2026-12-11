@@ -68,7 +68,7 @@ jobs:
       - name: Package desktop app
         run: npm run desktop:package
 
-      - name: Desktop flow (mock, live stub, endpoint down)
+      - name: Desktop e2e (packaged app against a local stub model server)
         run: xvfb-run --auto-servernum npm run test:e2e
 
       - name: Upload Playwright report
