@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import AiModeBadge from "@/components/AiModeBadge";
 import ChatInput from "@/components/ChatInput";
 import ChatMessage from "@/components/ChatMessage";
 import PendingProfileCard from "@/components/PendingProfileCard";
@@ -32,7 +33,7 @@ const initialMessages: ChatMessageType[] = [
     id: 1,
     role: "mentor",
     content:
-      "你好！我是 ProjectMentor 的 AI 创业导师。在推荐项目之前，我想先了解一下你的团队。\n\n你可以先介绍：团队有几个人、分别是什么专业、擅长什么技能、有什么资源、预算和目标奖项。",
+      "你好！我是 ProjectMentor 创业导师。在推荐项目之前，我想先了解一下你的团队。\n\n你可以先介绍：团队有几个人、分别是什么专业、擅长什么技能、有什么资源、预算和目标奖项。",
   },
 ];
 
@@ -82,7 +83,8 @@ function isInterviewApiResponse(value: unknown): value is InterviewApiResponse {
     typeof record.pendingProfile === "object" &&
     Array.isArray(record.missingFields) &&
     record.missingFields.every((item) => typeof item === "string") &&
-    typeof record.interviewComplete === "boolean"
+    typeof record.interviewComplete === "boolean" &&
+    (record.source === "ai" || record.source === "fallback")
   );
 }
 
@@ -133,7 +135,15 @@ export default function ChatPage() {
       }
 
       applyInterviewResult(data);
-      setRetryPayload(null);
+
+      if (data.fallbackReason) {
+        setRetryPayload(payload);
+        setErrorMessage(
+          `在线模型调用失败：${data.fallbackReason} 本条回复来自本地规则。`,
+        );
+      } else {
+        setRetryPayload(null);
+      }
     } catch (error) {
       const fallbackResult = createLocalInterviewResult(
         payload.message,
@@ -168,6 +178,7 @@ export default function ChatPage() {
         id: timestamp,
         role: "mentor",
         content: `${result.reply}${observationText}${completionText}`,
+        source: result.source,
       },
     ]);
     setPendingItems(pendingProfileToItems(result.pendingProfile));
@@ -245,7 +256,10 @@ export default function ChatPage() {
             </p>
             <div className="mt-2 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
               <div>
-                <h1 className="text-2xl font-bold">AI 创业导师</h1>
+                <div className="flex flex-wrap items-center gap-3">
+                  <h1 className="text-2xl font-bold">创业导师访谈</h1>
+                  <AiModeBadge />
+                </div>
                 {canViewRecommendations ? (
                   <p className="mt-2 text-sm text-emerald-700">
                     团队画像已足够生成第一版项目方向，你仍然可以继续补充信息。
@@ -288,7 +302,7 @@ export default function ChatPage() {
                   disabled={isLoading || !retryPayload}
                   className="mt-3 rounded-lg bg-red-700 px-3 py-2 font-medium text-white transition hover:bg-red-800 disabled:cursor-not-allowed disabled:bg-red-300"
                 >
-                  重试真实接口
+                  重试
                 </button>
               </div>
             ) : null}

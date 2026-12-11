@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import AiModeBadge from "@/components/AiModeBadge";
 import { getRecommendations } from "@/lib/rendererApi";
 import { emptyTeamProfile, normalizeTeamProfile } from "@/lib/teamProfile";
 import type {
@@ -157,7 +158,10 @@ export default function RecommendationsPage() {
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-zinc-400">
               Project Recommendations
             </p>
-            <h1 className="mt-2 text-3xl font-bold">项目方向推荐</h1>
+            <div className="mt-2 flex flex-wrap items-center gap-3">
+              <h1 className="text-3xl font-bold">项目方向推荐</h1>
+              <AiModeBadge />
+            </div>
             <p className="mt-3 max-w-3xl text-sm leading-6 text-zinc-600">
               {response?.profileSummary ?? summarizeProfile(teamProfile)}
             </p>
@@ -205,8 +209,13 @@ export default function RecommendationsPage() {
             <>
               <div className="mb-5 flex flex-wrap gap-2 text-sm">
                 <span className="rounded-full bg-zinc-100 px-3 py-1 text-zinc-600">
-                  来源：{response.source === "ai" ? "真实 AI" : "本地 fallback"}
+                  来源：{response.source === "ai" ? "在线模型生成" : "本地规则示例（非模型输出）"}
                 </span>
+                {response.fallbackReason ? (
+                  <span className="rounded-full bg-red-100 px-3 py-1 text-red-800">
+                    在线模型调用失败：{response.fallbackReason}
+                  </span>
+                ) : null}
                 {response.warnings.map((warning) => (
                   <span key={warning} className="rounded-full bg-amber-100 px-3 py-1 text-amber-800">
                     {warning}
