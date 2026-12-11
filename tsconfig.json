@@ -1,7 +1,10 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2022", "DOM"],
+    "lib": [
+      "ES2022",
+      "DOM"
+    ],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "strict": true,
@@ -9,7 +12,17 @@
     "skipLibCheck": true,
     "esModuleInterop": true,
     "isolatedModules": true,
-    "types": ["node"]
+    "types": [
+      "node"
+    ]
   },
-  "include": ["electron/**/*.ts", "shared/**/*.ts", "tests/**/*.ts", "forge.config.ts", "vitest.config.ts"]
+  "include": [
+    "electron/**/*.ts",
+    "shared/**/*.ts",
+    "tests/**/*.ts",
+    "e2e/**/*.ts",
+    "forge.config.ts",
+    "vitest.config.ts",
+    "playwright.config.ts"
+  ]
 }

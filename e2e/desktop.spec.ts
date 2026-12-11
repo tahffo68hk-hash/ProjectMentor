@@ -1,0 +1,157 @@
+import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  STUB_INTERVIEW_REPLY,
+  STUB_PROFILE_SUMMARY,
+  startStubModelServer,
+} from "./stubModelServer";
+
+const TEAM_MESSAGE =
+  "我们三个人都是计算机专业，会Python和前端，对教育感兴趣，想参加挑战杯拿金奖，有导师，大概三个月。";
+
+function packagedExecutable(): string {
+  const root = path.resolve(__dirname, "..");
+  const name = "projectmentor-desktop";
+  const dir = path.join(root, "out", `${name}-${process.platform}-${process.arch}`);
+  const executable =
+    process.platform === "win32"
+      ? path.join(dir, `${name}.exe`)
+      : process.platform === "darwin"
+        ? path.join(dir, `${name}.app`, "Contents", "MacOS", name)
+        : path.join(dir, name);
+
+  if (!fs.existsSync(executable)) {
+    throw new Error(`Packaged app not found at ${executable}. Run \`npm run desktop:package\` first.`);
+  }
+
+  return executable;
+}
+
+async function launchApp(aiEnv: Record<string, string>): Promise<{ app: ElectronApplication; page: Page }> {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      (entry): entry is [string, string] => !entry[0].startsWith("AI_") && entry[1] !== undefined,
+    ),
+  );
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "projectmentor-e2e-"));
+  const videoDir = process.env.E2E_VIDEO_DIR;
+
+  const app = await electron.launch({
+    executablePath: packagedExecutable(),
+    args: ["--no-sandbox", `--user-data-dir=${userDataDir}`],
+    env: { ...env, ...aiEnv },
+    ...(videoDir ? { recordVideo: { dir: videoDir, size: { width: 1440, height: 900 } } } : {}),
+  });
+  const page = await app.firstWindow();
+  await page.waitForLoadState("domcontentloaded");
+
+  return { app, page };
+}
+
+async function interviewUntilRecommendations(page: Page) {
+  await page.getByRole("button", { name: "开始访谈" }).click();
+  const input = page.getByPlaceholder("介绍团队成员、专业、技能、资源、预算或目标奖项...");
+  await input.fill(TEAM_MESSAGE);
+  await page.getByRole("button", { name: "发送" }).click();
+  await expect(page.getByRole("button", { name: "确认写入" })).toBeVisible();
+}
+
+async function confirmAndOpenRecommendations(page: Page) {
+  await page.getByRole("button", { name: "确认写入" }).click();
+  await page.getByRole("link", { name: "查看项目推荐" }).click();
+  await expect(page.getByRole("heading", { name: "项目方向推荐" })).toBeVisible();
+}
+
+function lastMentorReply(page: Page) {
+  return page.locator("article").filter({ hasText: "创业导师" }).last();
+}
+
+test("mock mode is the default and every answer is labelled as local rules", async () => {
+  const stub = await startStubModelServer();
+  // Endpoint and model are set but AI_MOCK_MODE is not, so the app must stay offline.
+  const { app, page } = await launchApp({ AI_BASE_URL: stub.baseUrl, AI_MODEL: "e2e-stub" });
+
+  try {
+    await interviewUntilRecommendations(page);
+
+    await expect(page.getByText("演示模式：本地规则模拟，非模型输出")).toBeVisible();
+    const reply = lastMentorReply(page);
+    await expect(reply).toContainText("本地规则");
+    await expect(reply).toContainText("我提取到了 8 条候选画像信息");
+    await expect(reply).not.toContainText("成员与专业");
+    await expect(page.getByText("模型生成")).toHaveCount(0);
+
+    await confirmAndOpenRecommendations(page);
+    await expect(page.getByText("来源：本地规则示例（非模型输出）")).toBeVisible();
+    await expect(page.locator("article h2")).toHaveCount(3);
+
+    expect(stub.requests).toEqual([]);
+  } finally {
+    await app.close();
+    await stub.close();
+  }
+});
+
+test("live mode uses the configured endpoint and labels answers as model output", async () => {
+  const stub = await startStubModelServer();
+  const { app, page } = await launchApp({
+    AI_MOCK_MODE: "false",
+    AI_BASE_URL: stub.baseUrl,
+    AI_MODEL: "e2e-stub",
+  });
+
+  try {
+    await interviewUntilRecommendations(page);
+
+    await expect(page.getByText("在线模型：e2e-stub")).toBeVisible();
+    const reply = lastMentorReply(page);
+    await expect(reply).toContainText("模型生成");
+    await expect(reply).toContainText(STUB_INTERVIEW_REPLY);
+    await expect(page.getByText("在线模型调用失败")).toHaveCount(0);
+
+    await confirmAndOpenRecommendations(page);
+    await expect(page.getByText("来源：在线模型生成")).toBeVisible();
+    await expect(page.getByText(STUB_PROFILE_SUMMARY)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "编程作业反馈机器人" })).toBeVisible();
+
+    expect(stub.requests.map((r) => [r.path, r.kind, r.model])).toEqual([
+      ["/v1/chat/completions", "interview", "e2e-stub"],
+      ["/v1/chat/completions", "recommendations", "e2e-stub"],
+    ]);
+    expect(stub.requests.every((r) => r.authorization === undefined)).toBe(true);
+  } finally {
+    await app.close();
+    await stub.close();
+  }
+});
+
+test("live mode with the endpoint down falls back visibly instead of pretending", async () => {
+  const stub = await startStubModelServer();
+  const deadUrl = stub.baseUrl;
+  await stub.close();
+
+  const { app, page } = await launchApp({
+    AI_MOCK_MODE: "false",
+    AI_BASE_URL: deadUrl,
+    AI_MODEL: "e2e-stub",
+  });
+
+  try {
+    await interviewUntilRecommendations(page);
+
+    await expect(page.getByText("在线模型：e2e-stub")).toBeVisible();
+    const reply = lastMentorReply(page);
+    await expect(reply).toContainText("本地规则");
+    await expect(reply).not.toContainText("模型生成");
+    await expect(page.getByText(/在线模型调用失败：无法连接模型接口/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "重试" })).toBeEnabled();
+
+    await confirmAndOpenRecommendations(page);
+    await expect(page.getByText("来源：本地规则示例（非模型输出）")).toBeVisible();
+    await expect(page.getByText(/在线模型调用失败：无法连接模型接口/)).toBeVisible();
+  } finally {
+    await app.close();
+  }
+});

@@ -9,3 +9,7 @@
 node_modules/
 .vite/
 out/
+
+# Playwright
+test-results/
+playwright-report/
