@@ -7,6 +7,40 @@ import { createLocalRecommendationResult } from "../shared/recommendationFallbac
 import { emptyTeamProfile, mergeConfirmedItems } from "../shared/teamProfile";
 import { isRecommendationResponse } from "../shared/validators";
 
+describe("local interview follow-up questions", () => {
+  it("does not ask about sections it just extracted from the same message", () => {
+    const result = createLocalInterviewResult("我们是计算机专业，会 Python", emptyTeamProfile);
+
+    expect(result.pendingProfile).toMatchObject({
+      membersAndMajors: ["计算机相关专业成员"],
+      skills: ["Python"],
+    });
+    expect(result.missingFields).not.toContain("成员与专业");
+    expect(result.missingFields).not.toContain("技能");
+    expect(result.reply).toContain("兴趣方向、比赛信息");
+    expect(result.reply).not.toContain("成员与专业");
+  });
+
+  it("still asks about sections that are neither confirmed nor pending", () => {
+    const result = createLocalInterviewResult("你好", emptyTeamProfile);
+
+    expect(result.pendingProfile).toEqual({});
+    expect(result.missingFields).toHaveLength(7);
+    expect(result.reply).toContain("成员与专业、技能");
+    expect(result.interviewComplete).toBe(false);
+  });
+
+  it("marks the interview complete once confirmed plus pending items cover all but one section", () => {
+    const result = createLocalInterviewResult(
+      "计算机专业，会 Python，做教育，参加挑战杯，有导师，三个月",
+      emptyTeamProfile,
+    );
+
+    expect(result.missingFields).toEqual(["目标奖项"]);
+    expect(result.interviewComplete).toBe(true);
+  });
+});
+
 describe("offline interview to recommendation flow", () => {
   it("extracts profile items, confirms them, and produces three distinct directions", () => {
     const first = createLocalInterviewResult(
