@@ -11,6 +11,10 @@ export const liveConfig: Extract<AiConfig, { mode: "live" }> = {
   model: "test-model",
   apiKey: "sk-test-not-real",
   timeoutMs: 1_000,
+  totalTimeoutMs: 5_000,
+  maxRetries: 2,
+  retryBaseDelayMs: 1,
+  maxResponseBytes: 100_000,
 };
 
 export const mockConfig: AiConfig = { mode: "mock", reason: "test" };
@@ -37,24 +41,40 @@ export function interviewRequest(
   };
 }
 
-export function completionResponse(content: unknown, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => ({
-      choices: [
-        {
-          message: {
-            content: typeof content === "string" ? content : JSON.stringify(content),
-          },
+export function completionResponse(
+  content: unknown,
+  status = 200,
+  init: { headers?: Record<string, string>; finishReason?: string } = {},
+): Response {
+  const payload = {
+    choices: [
+      {
+        message: {
+          content: typeof content === "string" ? content : JSON.stringify(content),
         },
-      ],
-    }),
+        finish_reason: init.finishReason ?? "stop",
+      },
+    ],
   };
+
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { "Content-Type": "application/json", ...init.headers },
+  });
 }
 
 export function fetchReturning(content: unknown, status = 200) {
   return vi.fn<FetchLike>(async () => completionResponse(content, status));
+}
+
+/** Returns each queued response in order, repeating the last one. */
+export function fetchSequence(...responses: Array<() => Response | Promise<Response>>) {
+  let call = 0;
+  return vi.fn<FetchLike>(async () => {
+    const next = responses[Math.min(call, responses.length - 1)];
+    call += 1;
+    return next();
+  });
 }
 
 export const liveInterviewPayload = {

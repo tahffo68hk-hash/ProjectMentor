@@ -63,6 +63,7 @@ export async function runRecommendationProvider(
         systemPrompt: recommendationInstruction,
         userContent: JSON.stringify({ confirmedProfile: request.confirmedProfile }),
         temperature: 0.35,
+        maxTokens: 4096,
       },
       fetchImpl,
     );
