@@ -6,7 +6,7 @@ The home screen says:
 
 > 我是你的 AI 创新创业导师。我不会直接帮你写商业计划书。我会先了解你的团队，然后推荐真正适合你们的项目方向。
 
-**Status: work in progress.** The app in this repo is a desktop mock. Interview replies and project directions come from local fallbacks.
+**Status: work in progress.** By default the app runs fully offline in a labelled demo mode: interview replies and project directions come from local keyword rules, not from a language model. An opt-in live mode sends the same requests to an OpenAI-compatible endpoint.
 
 ## Run
 
@@ -38,25 +38,60 @@ npm run desktop:package
 
 That builds the Next.js static export and runs `electron-forge package`. `npm run desktop:make` uses the same frontend build, then `electron-forge make` (Squirrel).
 
-## What the mock includes
+## Screens
 
 - **Home** (`/`): short introduction and a link to start the interview.
 - **Interview** (`/chat`): chat, a pending profile card (edit, move, or delete items, then confirm), and a team profile stored in `localStorage` under `projectmentor.teamProfile`.
-- **Recommendations** (`/recommendations`): three direction cards from the local fallback. You can expand a card and save a choice under `projectmentor.selectedProject`.
+- **Recommendations** (`/recommendations`): three direction cards. You can expand a card and save a choice under `projectmentor.selectedProject`.
 
 The interview page links to recommendations after the profile has members and majors, skills, interests, a competition or target award, and a resource or time-and-budget entry.
 
 Profile sections: members and majors, skills, interests, competitions, resources, time and budget, target awards.
 
-## Still unfinished
+## Mock and live modes
 
-- The running UI uses local fallbacks. Electron IPC in `electron/ipc.ts` and `frontend/src/lib/rendererApi.ts` call `createLocalInterviewResult` and `createLocalRecommendationResult`.
-- `frontend/src/lib/ai/interviewProvider.ts` and `frontend/src/lib/ai/recommendationProvider.ts` can call an OpenAI-compatible `/chat/completions` endpoint when `AI_API_KEY`, `AI_BASE_URL`, and `AI_MODEL` are set and `AI_MOCK_MODE` is not `true`.
-- Handlers in `frontend/src/server/routes/` call those providers. No App Router route imports them, and `frontend/next.config.ts` sets `output: "export"`, so the desktop UI stays on the local fallbacks.
-- `frontend/.env.example` leaves the model settings empty and sets `AI_MOCK_MODE=true`.
-- `frontend/src/components/ProgressCard.tsx` is an empty, unused file.
-- The document title in `frontend/src/app/layout.tsx` is still the create-next-app default (`Create Next App`).
-- Saving a chosen direction only writes `localStorage`. There is no follow-up screen.
+The renderer never calls a model directly. It sends requests over Electron IPC; the main process (`electron/ipc.ts`) picks a mode once at startup from its environment (`shared/ai/config.ts`) and runs the providers in `shared/ai/`.
+
+| | Mock (default) | Live (opt-in) |
+| --- | --- | --- |
+| Enabled when | `AI_MOCK_MODE` is anything other than `false`, including unset | `AI_MOCK_MODE=false` and both `AI_BASE_URL` and `AI_MODEL` are set |
+| Interview replies | Keyword rules in `shared/interviewFallback.ts` | `POST {AI_BASE_URL}/chat/completions` |
+| Recommendations | Three templated directions from `shared/recommendationFallback.ts` | Same endpoint, JSON validated before display |
+| Network | None | Only the configured endpoint |
+| UI label | Amber "演示模式：本地规则模拟，非模型输出" badge; replies tagged "本地规则" | Green "在线模型：&lt;model&gt;" badge; replies tagged "模型生成" |
+
+In live mode, a timeout (`AI_TIMEOUT_MS`, default 30000), HTTP error, non-JSON reply, or reply that fails validation falls back to the local rules for that request. The reply is then tagged "本地规则" and the UI shows the reason. The API key stays in the main process and is never sent to the renderer.
+
+`AI_API_KEY` is optional, so a local OpenAI-compatible server works without a paid key:
+
+```bash
+AI_MOCK_MODE=false AI_BASE_URL=http://localhost:11434/v1 AI_MODEL=qwen2.5 npm run desktop:dev
+```
+
+The variables have to be in the environment that starts Electron. `frontend/.env.example` lists them, but Next.js does not pass them to the main process.
+
+Running only the Next.js dev server in a browser (no Electron) always uses mock mode.
+
+## Tests
+
+```bash
+npm test          # Vitest: mock/live switch, providers, IPC handlers, offline flow
+npm run typecheck # electron/, shared/, tests/
+npm --prefix frontend run lint
+```
+
+The live-mode tests use a stubbed `fetch` and a local HTTP server that speaks the `/chat/completions` format. They never call a real model.
+
+## What works offline, what needs a key, what is unfinished
+
+- **Works offline:** the whole interview → confirm profile → three recommendations flow, in mock mode, including the packaged desktop app.
+- **Needs an endpoint:** model-written interview replies and recommendations. Hosted providers need `AI_API_KEY`; local servers such as Ollama or LM Studio do not. The live path is covered by tests against a local stub, not against a hosted model, so prompt quality with a real model is unverified.
+- **Unfinished:**
+  - Mock replies are keyword matching (`shared/teamProfile.ts`) and the three mock directions come from a small set of templates. They show the flow, not mentoring quality.
+  - Live mode sends one request per turn and waits for the full reply. There is no streaming, retry with backoff, or token/cost limit.
+  - Mode is chosen from environment variables at launch; there is no in-app settings screen.
+  - Saving a chosen direction only writes `localStorage`. There is no follow-up screen.
+  - There is no CI workflow and no automated UI test; the tests cover `shared/` and `electron/handlers.ts`.
 
 ## Other files in this repo
 
