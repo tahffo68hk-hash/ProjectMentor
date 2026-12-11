@@ -29,13 +29,19 @@ function packagedExecutable(): string {
   return executable;
 }
 
-async function launchApp(aiEnv: Record<string, string>): Promise<{ app: ElectronApplication; page: Page }> {
+async function launchApp(
+  aiEnv: Record<string, string>,
+  options: { envFile?: string } = {},
+): Promise<{ app: ElectronApplication; page: Page }> {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
       (entry): entry is [string, string] => !entry[0].startsWith("AI_") && entry[1] !== undefined,
     ),
   );
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "projectmentor-e2e-"));
+  if (options.envFile !== undefined) {
+    fs.writeFileSync(path.join(userDataDir, ".env"), options.envFile);
+  }
   const videoDir = process.env.E2E_VIDEO_DIR;
 
   const app = await electron.launch({
@@ -153,5 +159,109 @@ test("live mode with the endpoint down falls back visibly instead of pretending"
     await expect(page.getByText(/在线模型调用失败：无法连接模型接口/)).toBeVisible();
   } finally {
     await app.close();
+  }
+});
+
+test("live mode retries a transient 503 and still labels the answer as model output", async () => {
+  const stub = await startStubModelServer("flaky");
+  const { app, page } = await launchApp({
+    AI_MOCK_MODE: "false",
+    AI_BASE_URL: stub.baseUrl,
+    AI_MODEL: "e2e-stub",
+  });
+
+  try {
+    await interviewUntilRecommendations(page);
+
+    const reply = lastMentorReply(page);
+    await expect(reply).toContainText("模型生成");
+    await expect(reply).toContainText(STUB_INTERVIEW_REPLY);
+    await expect(page.getByText("在线模型调用失败")).toHaveCount(0);
+    expect(stub.requests.map((r) => r.kind)).toEqual(["interview", "interview"]);
+  } finally {
+    await app.close();
+    await stub.close();
+  }
+});
+
+test("live mode with a hung endpoint times out, retries once, and falls back visibly", async () => {
+  const stub = await startStubModelServer("hang");
+  const { app, page } = await launchApp({
+    AI_MOCK_MODE: "false",
+    AI_BASE_URL: stub.baseUrl,
+    AI_MODEL: "e2e-stub",
+    AI_TIMEOUT_MS: "800",
+    AI_MAX_RETRIES: "1",
+  });
+
+  try {
+    const started = Date.now();
+    await interviewUntilRecommendations(page);
+    const elapsed = Date.now() - started;
+
+    const reply = lastMentorReply(page);
+    await expect(reply).toContainText("本地规则");
+    await expect(reply).not.toContainText("模型生成");
+    await expect(
+      page.getByText("在线模型调用失败：模型接口在 800ms 内没有完成响应。（共尝试 2 次）"),
+    ).toBeVisible();
+    expect(stub.requests.map((r) => r.kind)).toEqual(["interview", "interview"]);
+    expect(elapsed).toBeLessThan(10_000);
+  } finally {
+    await app.close();
+    await stub.close();
+  }
+});
+
+test("live mode with malformed model output falls back without retrying", async () => {
+  const stub = await startStubModelServer("malformed");
+  const { app, page } = await launchApp({
+    AI_MOCK_MODE: "false",
+    AI_BASE_URL: stub.baseUrl,
+    AI_MODEL: "e2e-stub",
+  });
+
+  try {
+    await interviewUntilRecommendations(page);
+
+    const reply = lastMentorReply(page);
+    await expect(reply).toContainText("本地规则");
+    await expect(page.getByText("在线模型调用失败：模型返回的内容不是合法 JSON。")).toBeVisible();
+
+    await confirmAndOpenRecommendations(page);
+    await expect(page.getByText("来源：本地规则示例（非模型输出）")).toBeVisible();
+    await expect(page.getByText("在线模型调用失败：模型返回的内容不是合法 JSON。")).toBeVisible();
+    expect(stub.requests.map((r) => r.kind)).toEqual(["interview", "recommendations"]);
+  } finally {
+    await app.close();
+    await stub.close();
+  }
+});
+
+test("packaged app reads live settings from <userData>/.env without exposing the key", async () => {
+  const stub = await startStubModelServer();
+  const key = "sk-e2e-dotenv-not-real";
+  const { app, page } = await launchApp(
+    {},
+    {
+      envFile: [
+        "AI_MOCK_MODE=false",
+        `AI_BASE_URL=${stub.baseUrl}`,
+        "AI_MODEL=dotenv-stub",
+        `AI_API_KEY=${key}`,
+      ].join("\n"),
+    },
+  );
+
+  try {
+    await interviewUntilRecommendations(page);
+
+    await expect(page.getByText("在线模型：dotenv-stub")).toBeVisible();
+    await expect(lastMentorReply(page)).toContainText("模型生成");
+    expect(stub.requests[0].authorization).toBe(`Bearer ${key}`);
+    expect(await page.content()).not.toContain(key);
+  } finally {
+    await app.close();
+    await stub.close();
   }
 });

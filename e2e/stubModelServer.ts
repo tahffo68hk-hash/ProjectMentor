@@ -11,8 +11,16 @@ export type StubRequest = {
 export const STUB_INTERVIEW_REPLY = "（本地测试模型）收到。你们每周大概能投入多少小时？";
 export const STUB_PROFILE_SUMMARY = "（本地测试模型）计算机专业团队，会 Python 和前端，关注教育。";
 
+/**
+ * - ok: valid answers.
+ * - hang: reads the request and never responds.
+ * - malformed: 200 with chat content that is not JSON.
+ * - flaky: the first request gets HTTP 503, later ones are valid.
+ */
+export type StubScenario = "ok" | "hang" | "malformed" | "flaky";
+
 // Speaks just enough of the OpenAI /chat/completions format for ProjectMentor.
-export async function startStubModelServer(): Promise<{
+export async function startStubModelServer(scenario: StubScenario = "ok"): Promise<{
   baseUrl: string;
   requests: StubRequest[];
   close(): Promise<void>;
@@ -35,9 +43,19 @@ export async function startStubModelServer(): Promise<{
       model: body.model,
     });
 
-    const content = kind === "recommendations" ? recommendationPayload() : interviewPayload();
+    if (scenario === "hang") return;
+
+    if (scenario === "flaky" && requests.length === 1) {
+      res.writeHead(503).end("overloaded");
+      return;
+    }
+
+    const content =
+      scenario === "malformed"
+        ? "Sure! Here is the JSON: {reply: 你好"
+        : JSON.stringify(kind === "recommendations" ? recommendationPayload() : interviewPayload());
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }));
+    res.end(JSON.stringify({ choices: [{ message: { content }, finish_reason: "stop" }] }));
   });
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -46,7 +64,11 @@ export async function startStubModelServer(): Promise<{
   return {
     baseUrl: `http://127.0.0.1:${port}/v1`,
     requests,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
+    close: () =>
+      new Promise((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
   };
 }
 
