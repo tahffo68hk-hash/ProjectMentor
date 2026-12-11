@@ -77,10 +77,13 @@ Running only the Next.js dev server in a browser (no Electron) always uses mock 
 ```bash
 npm test          # Vitest: mock/live switch, providers, IPC handlers, offline flow
 npm run typecheck # electron/, shared/, tests/
+npm --prefix frontend run typecheck
 npm --prefix frontend run lint
 ```
 
 The live-mode tests use a stubbed `fetch` and a local HTTP server that speaks the `/chat/completions` format. They never call a real model.
+
+`.github/workflows/ci.yml` runs these checks and the static renderer build on every pull request and on pushes to `main`.
 
 ## What works offline, what needs a key, what is unfinished
 
@@ -91,7 +94,7 @@ The live-mode tests use a stubbed `fetch` and a local HTTP server that speaks th
   - Live mode sends one request per turn and waits for the full reply. There is no streaming, retry with backoff, or token/cost limit.
   - Mode is chosen from environment variables at launch; there is no in-app settings screen.
   - Saving a chosen direction only writes `localStorage`. There is no follow-up screen.
-  - There is no CI workflow and no automated UI test; the tests cover `shared/` and `electron/handlers.ts`.
+  - There is no automated UI test; the tests cover `shared/` and `electron/handlers.ts`, and CI does not package the Electron app.
 
 ## Other files in this repo
 
