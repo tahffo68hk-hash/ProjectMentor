@@ -83,7 +83,14 @@ npm --prefix frontend run lint
 
 The live-mode tests use a stubbed `fetch` and a local HTTP server that speaks the `/chat/completions` format. They never call a real model.
 
-`.github/workflows/ci.yml` runs these checks and the static renderer build on every pull request and on pushes to `main`.
+Desktop end-to-end tests drive the packaged Electron app with Playwright. They cover three cases: mock mode with an endpoint configured but `AI_MOCK_MODE` unset, live mode against a local stub server, and live mode with the endpoint down.
+
+```bash
+npm run desktop:package
+npm run test:e2e   # on a headless Linux box: xvfb-run --auto-servernum npm run test:e2e
+```
+
+`.github/workflows/ci.yml` runs on every pull request and on pushes to `main`. One job runs the checks above and the static renderer build. A second job packages the desktop app and runs the end-to-end tests under `xvfb-run`.
 
 ## What works offline, what needs a key, what is unfinished
 
@@ -94,7 +101,7 @@ The live-mode tests use a stubbed `fetch` and a local HTTP server that speaks th
   - Live mode sends one request per turn and waits for the full reply. There is no streaming, retry with backoff, or token/cost limit.
   - Mode is chosen from environment variables at launch; there is no in-app settings screen.
   - Saving a chosen direction only writes `localStorage`. There is no follow-up screen.
-  - There is no automated UI test; the tests cover `shared/` and `electron/handlers.ts`, and CI does not package the Electron app.
+  - End-to-end tests run on Linux only (CI uses Ubuntu); the Windows Squirrel installer from `desktop:make` is not tested.
 
 ## Other files in this repo
 
