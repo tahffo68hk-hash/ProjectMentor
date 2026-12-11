@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { DesktopIpcResult, ProjectMentorDesktopApi } from "../shared/ipc";
 import type {
+  AiStatus,
   InterviewApiRequest,
   InterviewApiResponse,
   RecommendationRequest,
@@ -9,6 +10,7 @@ import type {
 
 const projectMentorApi: ProjectMentorDesktopApi = {
   getAppVersion: (): Promise<string> => ipcRenderer.invoke("app:get-version"),
+  getAiStatus: (): Promise<AiStatus> => ipcRenderer.invoke("projectmentor:ai-status"),
   interview: (request: InterviewApiRequest): Promise<InterviewApiResponse> =>
     invokeDesktop("projectmentor:interview", request),
   getRecommendations: (

@@ -1,4 +1,5 @@
 import type {
+  AiStatus,
   InterviewApiRequest,
   InterviewApiResponse,
   RecommendationRequest,
@@ -16,6 +17,7 @@ export type DesktopIpcResult<T> =
 
 export type ProjectMentorDesktopApi = {
   getAppVersion(): Promise<string>;
+  getAiStatus(): Promise<AiStatus>;
   interview(request: InterviewApiRequest): Promise<InterviewApiResponse>;
   getRecommendations(
     request: RecommendationRequest,

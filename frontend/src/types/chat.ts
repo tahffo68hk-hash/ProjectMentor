@@ -1,4 +1,5 @@
 export type {
+  AiStatus,
   ApiChatMessage,
   ChatMessage,
   InterviewApiRequest,
@@ -10,6 +11,7 @@ export type {
   RecommendationDifficulty,
   RecommendationRequest,
   RecommendationResponse,
+  ResponseSource,
   SelectedProject,
   SevenDayPlanItem,
   TeamProfile,

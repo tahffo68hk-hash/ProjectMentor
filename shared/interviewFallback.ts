@@ -48,6 +48,7 @@ export function createLocalInterviewResult(
     pendingProfile: pendingItemsToProfile(pendingItems),
     missingFields,
     interviewComplete: missingFields.length <= 1,
+    source: "fallback",
   };
 }
 

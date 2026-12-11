@@ -7,6 +7,7 @@ import type {
   ProjectRecommendation,
   RecommendationRequest,
   RecommendationResponse,
+  ResponseSource,
   TeamProfile,
   TeamProfileSectionKey,
 } from "./types";
@@ -55,7 +56,9 @@ export function isInterviewApiResponse(
     isStringArray(value.observations) &&
     isPendingProfile(value.pendingProfile) &&
     isStringArray(value.missingFields) &&
-    typeof value.interviewComplete === "boolean"
+    typeof value.interviewComplete === "boolean" &&
+    isResponseSource(value.source) &&
+    isOptionalString(value.fallbackReason)
   );
 }
 
@@ -72,8 +75,17 @@ export function isRecommendationResponse(
     value.recommendations.every(isProjectRecommendation) &&
     typeof value.profileSummary === "string" &&
     isStringArray(value.warnings) &&
-    (value.source === "ai" || value.source === "fallback")
+    isResponseSource(value.source) &&
+    isOptionalString(value.fallbackReason)
   );
+}
+
+function isResponseSource(value: unknown): value is ResponseSource {
+  return value === "ai" || value === "fallback";
+}
+
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || typeof value === "string";
 }
 
 function isTeamProfile(value: unknown): value is TeamProfile {
