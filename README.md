@@ -87,7 +87,9 @@ AI_MOCK_MODE=false AI_BASE_URL=http://localhost:11434/v1 AI_MODEL=qwen2.5 npm ru
 | `AI_MAX_RESPONSE_BYTES` | 1000000 | Response size; reading stops once it is exceeded |
 | `AI_MAX_TOKENS` | 1024 interview, 4096 recommendations | `max_tokens` sent with each request |
 
-Retries happen only for timeouts, HTTP 429, HTTP 5xx, and dropped connections. They use exponential backoff (500 ms, then 1 s, and so on), honour `Retry-After` when it fits in the time budget, and never wait longer than 10 s. Permanent failures are not retried: other 4xx responses, a refused connection or unknown host, malformed or truncated model output, and responses over the size cap. With the defaults, a request takes at most 60 s; while it waits, the UI shows a loading state and stays responsive.
+Retries happen only for timeouts, HTTP 429, HTTP 5xx, and dropped connections. They use exponential backoff (500 ms, then 1 s, and so on), honour `Retry-After` when it fits in the time budget, and never wait longer than 10 s. Permanent failures are not retried: other 4xx responses, a refused connection or unknown host, malformed or truncated model output, and responses over the size cap. With the defaults, a request takes at most 60 s.
+
+While a live request is in flight, the loading line says which attempt it is, for example "正在请求模型（第 1/3 次）。", and before a retry it says why the last attempt failed and how long it will wait. **取消** aborts that request. A cancelled turn is not filled in with a local-rules reply, and it is not labelled as model output. The user's own message stays in the chat.
 
 Running only the Next.js dev server in a browser (no Electron) always uses mock mode.
 
@@ -107,8 +109,10 @@ Desktop end-to-end tests drive the packaged Electron app with Playwright against
 - mock mode with an endpoint configured but `AI_MOCK_MODE` unset;
 - live mode;
 - live mode with the endpoint down;
-- a 503 that succeeds on retry;
+- a 503 that succeeds on retry, including the on-screen "后重试" line;
 - a hung endpoint (timeout, then fallback);
+- cancelling a hung interview, which must not add a local-rules reply;
+- cancelling recommendations, which must not show the local example cards;
 - malformed model output (fallback, no retry);
 - settings loaded from `<userData>/.env`.
 
@@ -125,7 +129,7 @@ npm run test:e2e   # on a headless Linux box: xvfb-run --auto-servernum npm run 
 - **Needs an endpoint:** model-written interview replies and recommendations. Hosted providers need `AI_API_KEY`; local servers such as Ollama or LM Studio do not. The live path is covered by tests against a local stub, not against a hosted model, so prompt quality with a real model is unverified.
 - **Unfinished:**
   - Mock replies are keyword matching (`shared/teamProfile.ts`) and the three mock directions come from a small set of templates. They show the flow, not mentoring quality.
-  - Live mode waits for the full reply; there is no streaming. `max_tokens` caps each request, but there is no running token or cost budget across a session, and a retried request can use up to `1 + AI_MAX_RETRIES` times the tokens.
+  - Live mode waits for the full reply; there is no streaming. `max_tokens` caps each request, but there is no running token or cost budget across a session, and a retried request can use up to `1 + AI_MAX_RETRIES` times the tokens. Cancelling stops the wait; it does not refund tokens a provider already spent.
   - Mode is chosen from `.env` or environment variables at launch; changing it needs a restart, and there is no in-app settings screen.
   - Saving a chosen direction only writes `localStorage`. There is no follow-up screen.
   - End-to-end tests run on Linux only (CI uses Ubuntu); the Windows Squirrel installer from `desktop:make` is not tested.
