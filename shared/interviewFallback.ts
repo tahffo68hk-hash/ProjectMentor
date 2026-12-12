@@ -38,8 +38,12 @@ export function createLocalInterviewResult(
   const pendingItems = extractPendingProfileItems(message).filter(
     (item) => !confirmedProfile[item.section].includes(item.text),
   );
+  const pendingSections = new Set(pendingItems.map((item) => item.section));
   const missingFields = teamProfileSections
-    .filter((section) => confirmedProfile[section].length === 0)
+    .filter(
+      (section) =>
+        confirmedProfile[section].length === 0 && !pendingSections.has(section),
+    )
     .map((section) => profileSectionLabels[section]);
 
   return {
@@ -48,6 +52,7 @@ export function createLocalInterviewResult(
     pendingProfile: pendingItemsToProfile(pendingItems),
     missingFields,
     interviewComplete: missingFields.length <= 1,
+    source: "fallback",
   };
 }
 

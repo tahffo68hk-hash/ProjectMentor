@@ -1,15 +1,25 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { getRecommendations } from "@/lib/rendererApi";
+import { useEffect, useRef, useState } from "react";
+import AiModeBadge from "@/components/AiModeBadge";
+import { formatLiveAttempt } from "@/lib/attemptNotice";
+import {
+  cancelRequest,
+  getRecommendations,
+  isCancelError,
+  onLiveAttempt,
+} from "@/lib/rendererApi";
 import { emptyTeamProfile, normalizeTeamProfile } from "@/lib/teamProfile";
 import type {
   ProjectRecommendation,
   RecommendationResponse,
+  LiveAttemptNotice,
   SelectedProject,
   TeamProfile,
 } from "@/types/chat";
+
+const cancelledNote = "已取消。没有生成新的推荐，也没有用本地规则补一份。";
 
 const teamProfileStorageKey = "projectmentor.teamProfile";
 const selectedProjectStorageKey = "projectmentor.selectedProject";
@@ -79,7 +89,16 @@ export default function RecommendationsPage() {
   const [expandedId, setExpandedId] = useState("");
   const [selectedId, setSelectedId] = useState(loadStoredSelectedProjectId);
   const [isLoading, setIsLoading] = useState(false);
+  const [attemptNotice, setAttemptNotice] = useState<LiveAttemptNotice | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
+  const [cancelNote, setCancelNote] = useState("");
+  const requestGeneration = useRef(0);
+
+  useEffect(() => {
+    return onLiveAttempt((update) => {
+      if (update.channel === "recommendations") setAttemptNotice(update.notice);
+    });
+  }, []);
 
   useEffect(() => {
     if (!hasProfileData(teamProfile)) {
@@ -91,13 +110,17 @@ export default function RecommendationsPage() {
   }, []);
 
   async function requestRecommendations() {
+    const generation = ++requestGeneration.current;
     setIsLoading(true);
+    setAttemptNotice(null);
     setErrorMessage("");
+    setCancelNote("");
 
     try {
       const data: unknown = await getRecommendations({
         confirmedProfile: teamProfile,
       });
+      if (generation !== requestGeneration.current) return;
 
       if (!isRecommendationResponse(data)) {
         throw new Error("推荐接口返回格式不正确。");
@@ -106,12 +129,28 @@ export default function RecommendationsPage() {
       setResponse(data);
       setExpandedId(data.recommendations[0]?.id ?? "");
     } catch (error) {
+      if (generation !== requestGeneration.current || isCancelError(error)) return;
+
       setErrorMessage(
         error instanceof Error ? error.message : "生成推荐失败，请稍后重试。",
       );
     } finally {
-      setIsLoading(false);
+      if (generation === requestGeneration.current) {
+        setIsLoading(false);
+        setAttemptNotice(null);
+      }
     }
+  }
+
+  function handleCancel() {
+    if (!isLoading) return;
+
+    requestGeneration.current += 1;
+    cancelRequest("recommendations");
+    setIsLoading(false);
+    setAttemptNotice(null);
+    setErrorMessage("");
+    setCancelNote(cancelledNote);
   }
 
   function handleSelectRecommendation(recommendation: ProjectRecommendation) {
@@ -157,7 +196,10 @@ export default function RecommendationsPage() {
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-zinc-400">
               Project Recommendations
             </p>
-            <h1 className="mt-2 text-3xl font-bold">项目方向推荐</h1>
+            <div className="mt-2 flex flex-wrap items-center gap-3">
+              <h1 className="text-3xl font-bold">项目方向推荐</h1>
+              <AiModeBadge />
+            </div>
             <p className="mt-3 max-w-3xl text-sm leading-6 text-zinc-600">
               {response?.profileSummary ?? summarizeProfile(teamProfile)}
             </p>
@@ -183,8 +225,25 @@ export default function RecommendationsPage() {
 
         <section className="bg-white p-5 md:rounded-b-2xl md:p-8">
           {isLoading ? (
-            <div className="rounded-2xl border border-zinc-200 bg-zinc-50 p-6 text-zinc-500">
-              正在根据团队画像生成 3 个项目方向...
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-zinc-50 p-6 text-zinc-500">
+              <p>
+                {attemptNotice
+                  ? formatLiveAttempt(attemptNotice)
+                  : "正在根据团队画像生成 3 个项目方向..."}
+              </p>
+              <button
+                type="button"
+                onClick={handleCancel}
+                className="shrink-0 rounded-lg border border-zinc-300 px-3 py-2 font-medium text-zinc-700 transition hover:bg-zinc-100"
+              >
+                取消
+              </button>
+            </div>
+          ) : null}
+
+          {cancelNote ? (
+            <div className="rounded-2xl border border-zinc-200 bg-zinc-50 p-5 text-sm text-zinc-700">
+              {cancelNote}
             </div>
           ) : null}
 
@@ -205,8 +264,13 @@ export default function RecommendationsPage() {
             <>
               <div className="mb-5 flex flex-wrap gap-2 text-sm">
                 <span className="rounded-full bg-zinc-100 px-3 py-1 text-zinc-600">
-                  来源：{response.source === "ai" ? "真实 AI" : "本地 fallback"}
+                  来源：{response.source === "ai" ? "在线模型生成" : "本地规则示例（非模型输出）"}
                 </span>
+                {response.fallbackReason ? (
+                  <span className="rounded-full bg-red-100 px-3 py-1 text-red-800">
+                    在线模型调用失败：{response.fallbackReason}
+                  </span>
+                ) : null}
                 {response.warnings.map((warning) => (
                   <span key={warning} className="rounded-full bg-amber-100 px-3 py-1 text-amber-800">
                     {warning}

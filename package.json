@@ -8,17 +8,22 @@
   "scripts": {
     "desktop:dev": "concurrently --kill-others-on-fail \"npm --prefix frontend run dev\" \"wait-on http://localhost:3000 && electron-forge start\"",
     "desktop:package": "npm --prefix frontend run build && electron-forge package",
-    "desktop:make": "npm --prefix frontend run build && electron-forge make"
+    "desktop:make": "npm --prefix frontend run build && electron-forge make",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
     "@electron-forge/cli": "^7.8.3",
     "@electron-forge/maker-squirrel": "^7.8.3",
     "@electron-forge/plugin-vite": "^7.8.3",
     "@electron-forge/shared-types": "^7.8.3",
+    "@playwright/test": "^1.66.0",
     "concurrently": "^9.2.1",
     "electron": "^37.2.3",
     "typescript": "^5.8.3",
     "vite": "^7.0.5",
+    "vitest": "^3.2.7",
     "wait-on": "^8.0.3"
   }
 }

@@ -1,9 +1,12 @@
 export type MessageRole = "mentor" | "user";
 
+export type ResponseSource = "ai" | "fallback";
+
 export type ChatMessage = {
   id: number;
   role: MessageRole;
   content: string;
+  source?: ResponseSource;
 };
 
 export type TeamProfile = {
@@ -43,6 +46,8 @@ export type InterviewApiResponse = {
   pendingProfile: PendingProfile;
   missingFields: string[];
   interviewComplete: boolean;
+  source: ResponseSource;
+  fallbackReason?: string;
 };
 
 export type RecommendationDifficulty = "low" | "medium" | "high";
@@ -81,7 +86,27 @@ export type RecommendationResponse = {
   recommendations: ProjectRecommendation[];
   profileSummary: string;
   warnings: string[];
-  source: "ai" | "fallback";
+  source: ResponseSource;
+  fallbackReason?: string;
+};
+
+export type AiStatus =
+  | { mode: "mock"; reason: string }
+  | { mode: "live"; model: string; baseUrl: string };
+
+export type LiveAttemptNotice = {
+  attempt: number;
+  maxAttempts: number;
+  phase: "request" | "waiting";
+  waitMs?: number;
+  reason?: string;
+};
+
+export type CancellableChannel = "interview" | "recommendations";
+
+export type LiveAttemptUpdate = {
+  channel: CancellableChannel;
+  notice: LiveAttemptNotice;
 };
 
 export type SelectedProject = {

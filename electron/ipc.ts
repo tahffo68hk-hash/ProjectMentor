@@ -1,22 +1,38 @@
 import { app, ipcMain, type IpcMainInvokeEvent } from "electron";
-import { createLocalInterviewResult } from "../shared/interviewFallback";
-import { createLocalRecommendationResult } from "../shared/recommendationFallback";
-import type { DesktopIpcResult } from "../shared/ipc";
-import type {
-  InterviewApiResponse,
-  RecommendationResponse,
-} from "../shared/types";
+import path from "node:path";
+import { resolveAiConfig, toAiStatus } from "../shared/ai/config";
+import type { ProviderDeps } from "../shared/ai/interviewProvider";
+import type { CancellableChannel, LiveAttemptUpdate } from "../shared/types";
+import { describeEnvFileResult, loadAiEnvFile } from "./envFile";
 import {
-  isInterviewApiResponse,
-  isRecommendationResponse,
-  parseInterviewRequest,
-  parseRecommendationRequest,
-} from "../shared/validators";
+  failure,
+  handleInterview,
+  handleRecommendations,
+  isTrustedRendererUrl,
+} from "./handlers";
 
 const INTERVIEW_CHANNEL = "projectmentor:interview";
 const RECOMMENDATIONS_CHANNEL = "projectmentor:recommendations";
+const AI_STATUS_CHANNEL = "projectmentor:ai-status";
+const CANCEL_CHANNEL = "projectmentor:cancel";
+const LIVE_ATTEMPT_CHANNEL = "projectmentor:live-attempt";
 
 export function registerProjectMentorIpc(): void {
+  const envFile = loadAiEnvFile(aiEnvFilePath(), process.env);
+  const baseDeps: ProviderDeps = {
+    config: resolveAiConfig(process.env),
+    fetchImpl: fetch,
+  };
+  const status = toAiStatus(baseDeps.config);
+  const inflight = new Map<CancellableChannel, AbortController>();
+
+  console.info(`[ProjectMentor] ${describeEnvFileResult(envFile)}`);
+  console.info(
+    status.mode === "live"
+      ? `[ProjectMentor] AI mode: live (${status.model} at ${status.baseUrl})`
+      : `[ProjectMentor] AI mode: mock (${status.reason})`,
+  );
+
   ipcMain.handle("app:get-version", (event) => {
     if (!isTrustedRenderer(event)) {
       throw new Error("请求来源不受信任。");
@@ -25,29 +41,31 @@ export function registerProjectMentorIpc(): void {
     return app.getVersion();
   });
 
+  ipcMain.handle(AI_STATUS_CHANNEL, (event) => {
+    if (!isTrustedRenderer(event)) {
+      throw new Error("请求来源不受信任。");
+    }
+
+    return status;
+  });
+
+  ipcMain.handle(CANCEL_CHANNEL, (event, channel: unknown) => {
+    if (!isTrustedRenderer(event)) {
+      return;
+    }
+
+    if (channel === "interview" || channel === "recommendations") {
+      inflight.get(channel)?.abort();
+    }
+  });
+
   ipcMain.handle(INTERVIEW_CHANNEL, (event, value: unknown) => {
     if (!isTrustedRenderer(event)) {
       return failure("INVALID_REQUEST", "请求来源不受信任。");
     }
 
-    const request = parseInterviewRequest(value);
-
-    if (!request) {
-      return failure("INVALID_REQUEST", "访谈请求格式不正确。");
-    }
-
-    try {
-      const response = createLocalInterviewResult(
-        request.message,
-        request.confirmedProfile,
-      );
-
-      return isInterviewApiResponse(response)
-        ? success(response)
-        : failure("INVALID_RESPONSE", "本地访谈结果格式不正确。");
-    } catch {
-      return failure("INTERNAL_ERROR", "本地访谈暂时无法处理，请稍后重试。");
-    }
+    const deps = beginRequest(event, "interview", baseDeps, inflight);
+    return handleInterview(value, deps).finally(() => finishRequest(inflight, "interview", deps));
   });
 
   ipcMain.handle(RECOMMENDATIONS_CHANNEL, (event, value: unknown) => {
@@ -55,49 +73,53 @@ export function registerProjectMentorIpc(): void {
       return failure("INVALID_REQUEST", "请求来源不受信任。");
     }
 
-    const request = parseRecommendationRequest(value);
-
-    if (!request) {
-      return failure("INVALID_REQUEST", "推荐请求格式不正确。");
-    }
-
-    try {
-      const response = createLocalRecommendationResult(request.confirmedProfile);
-
-      return isRecommendationResponse(response)
-        ? success(response)
-        : failure("INVALID_RESPONSE", "本地推荐结果格式不正确。");
-    } catch {
-      return failure("INTERNAL_ERROR", "本地推荐暂时无法生成，请稍后重试。");
-    }
+    const deps = beginRequest(event, "recommendations", baseDeps, inflight);
+    return handleRecommendations(value, deps).finally(() =>
+      finishRequest(inflight, "recommendations", deps),
+    );
   });
 }
 
-function isTrustedRenderer(event: IpcMainInvokeEvent): boolean {
-  try {
-    const url = new URL(event.senderFrame.url);
+function beginRequest(
+  event: IpcMainInvokeEvent,
+  channel: CancellableChannel,
+  baseDeps: ProviderDeps,
+  inflight: Map<CancellableChannel, AbortController>,
+): ProviderDeps {
+  inflight.get(channel)?.abort();
+  const controller = new AbortController();
+  inflight.set(channel, controller);
 
-    return appIsDevelopmentUrl(url) || appIsProductionUrl(url);
-  } catch {
-    return false;
+  return {
+    ...baseDeps,
+    signal: controller.signal,
+    onAttempt: (notice) => {
+      if (event.sender.isDestroyed()) return;
+
+      const update: LiveAttemptUpdate = { channel, notice };
+      event.sender.send(LIVE_ATTEMPT_CHANNEL, update);
+    },
+  };
+}
+
+function finishRequest(
+  inflight: Map<CancellableChannel, AbortController>,
+  channel: CancellableChannel,
+  deps: ProviderDeps,
+): void {
+  if (inflight.get(channel)?.signal === deps.signal) {
+    inflight.delete(channel);
   }
 }
 
-function appIsDevelopmentUrl(url: URL): boolean {
-  return url.protocol === "http:" && url.host === "localhost:3000";
+// Development reads the repo-root .env; a packaged app reads <userData>/.env,
+// because there is no repo next to an installed executable.
+function aiEnvFilePath(): string {
+  return app.isPackaged
+    ? path.join(app.getPath("userData"), ".env")
+    : path.join(app.getAppPath(), ".env");
 }
 
-function appIsProductionUrl(url: URL): boolean {
-  return url.protocol === "app:" && url.host === "projectmentor";
-}
-
-function success<T>(data: T): DesktopIpcResult<T> {
-  return { ok: true, data };
-}
-
-function failure<T>(
-  code: "INVALID_REQUEST" | "INVALID_RESPONSE" | "INTERNAL_ERROR",
-  message: string,
-): DesktopIpcResult<T> {
-  return { ok: false, error: { code, message } };
+function isTrustedRenderer(event: IpcMainInvokeEvent): boolean {
+  return isTrustedRendererUrl(event.senderFrame?.url ?? "");
 }

@@ -9,3 +9,12 @@
 node_modules/
 .vite/
 out/
+
+# Playwright
+test-results/
+playwright-report/
+
+# Local live-mode config (may contain AI_API_KEY)
+.env
+.env.*
+!.env.example
