@@ -171,7 +171,13 @@ test("live mode retries a transient 503 and still labels the answer as model out
   });
 
   try {
-    await interviewUntilRecommendations(page);
+    await page.getByRole("button", { name: "开始访谈" }).click();
+    await page.getByPlaceholder("介绍团队成员、专业、技能、资源、预算或目标奖项...").fill(TEAM_MESSAGE);
+    await page.getByRole("button", { name: "发送" }).click();
+    await expect(
+      page.getByText("第 1/3 次没有成功（模型接口返回 HTTP 503。），500ms 后重试。"),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "确认写入" })).toBeVisible();
 
     const reply = lastMentorReply(page);
     await expect(reply).toContainText("模型生成");
@@ -260,6 +266,66 @@ test("packaged app reads live settings from <userData>/.env without exposing the
     await expect(lastMentorReply(page)).toContainText("模型生成");
     expect(stub.requests[0].authorization).toBe(`Bearer ${key}`);
     expect(await page.content()).not.toContain(key);
+  } finally {
+    await app.close();
+    await stub.close();
+  }
+});
+
+test("cancelling a hung interview does not invent a local-rules reply", async () => {
+  const stub = await startStubModelServer("hang");
+  const { app, page } = await launchApp({
+    AI_MOCK_MODE: "false",
+    AI_BASE_URL: stub.baseUrl,
+    AI_MODEL: "e2e-stub",
+    AI_TIMEOUT_MS: "30000",
+  });
+
+  try {
+    await page.getByRole("button", { name: "开始访谈" }).click();
+    await page.getByPlaceholder("介绍团队成员、专业、技能、资源、预算或目标奖项...").fill(TEAM_MESSAGE);
+    await page.getByRole("button", { name: "发送" }).click();
+    await expect(page.getByText("正在请求模型（第 1/3 次）。")).toBeVisible();
+
+    const started = Date.now();
+    await page.getByRole("button", { name: "取消" }).click();
+
+    await expect(
+      page.getByText("已取消。这次没有生成回复，也没有用本地规则补一条。"),
+    ).toBeVisible();
+    expect(Date.now() - started).toBeLessThan(3_000);
+    await expect(page.getByText("我提取到了")).toHaveCount(0);
+    await expect(page.getByText("模型生成", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("本地规则", { exact: true })).toHaveCount(0);
+    expect(stub.requests.map((r) => r.kind)).toEqual(["interview"]);
+  } finally {
+    await app.close();
+    await stub.close();
+  }
+});
+
+test("cancelling recommendations does not fall back to local examples", async () => {
+  const stub = await startStubModelServer("hang-recommendations");
+  const { app, page } = await launchApp({
+    AI_MOCK_MODE: "false",
+    AI_BASE_URL: stub.baseUrl,
+    AI_MODEL: "e2e-stub",
+    AI_TIMEOUT_MS: "30000",
+  });
+
+  try {
+    await interviewUntilRecommendations(page);
+    await confirmAndOpenRecommendations(page);
+    await expect(page.getByText("正在请求模型（第 1/3 次）。")).toBeVisible();
+    await page.getByRole("button", { name: "取消" }).click();
+
+    await expect(
+      page.getByText("已取消。没有生成新的推荐，也没有用本地规则补一份。"),
+    ).toBeVisible();
+    await expect(page.getByText("来源：")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "课堂答疑整理助手" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "课程项目拆解与进度助手" })).toHaveCount(0);
+    expect(stub.requests.map((r) => r.kind)).toEqual(["interview", "recommendations"]);
   } finally {
     await app.close();
     await stub.close();

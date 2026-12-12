@@ -17,7 +17,7 @@ export const STUB_PROFILE_SUMMARY = "（本地测试模型）计算机专业团�
  * - malformed: 200 with chat content that is not JSON.
  * - flaky: the first request gets HTTP 503, later ones are valid.
  */
-export type StubScenario = "ok" | "hang" | "malformed" | "flaky";
+export type StubScenario = "ok" | "hang" | "hang-recommendations" | "malformed" | "flaky";
 
 // Speaks just enough of the OpenAI /chat/completions format for ProjectMentor.
 export async function startStubModelServer(scenario: StubScenario = "ok"): Promise<{
@@ -28,10 +28,18 @@ export async function startStubModelServer(scenario: StubScenario = "ok"): Promi
   const requests: StubRequest[] = [];
 
   const server: Server = createServer(async (req, res) => {
-    const body = JSON.parse(await readBody(req)) as {
-      model: string;
-      messages: Array<{ content: string }>;
-    };
+    // A cancelled desktop request aborts the socket. The body can arrive empty
+    // or cut off, and that must not surface as an unhandled exception.
+    let body: { model: string; messages: Array<{ content: string }> };
+    try {
+      const raw = await readBody(req);
+      if (!raw.trim()) return;
+      body = JSON.parse(raw);
+    } catch {
+      if (!res.headersSent) res.writeHead(400).end();
+      return;
+    }
+
     const kind = body.messages[0].content.includes("项目方向推荐助手")
       ? "recommendations"
       : "interview";
@@ -43,7 +51,9 @@ export async function startStubModelServer(scenario: StubScenario = "ok"): Promi
       model: body.model,
     });
 
-    if (scenario === "hang") return;
+    if (scenario === "hang" || (scenario === "hang-recommendations" && kind === "recommendations")) {
+      return;
+    }
 
     if (scenario === "flaky" && requests.length === 1) {
       res.writeHead(503).end("overloaded");
@@ -56,6 +66,10 @@ export async function startStubModelServer(scenario: StubScenario = "ok"): Promi
         : JSON.stringify(kind === "recommendations" ? recommendationPayload() : interviewPayload());
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ choices: [{ message: { content }, finish_reason: "stop" }] }));
+  });
+
+  server.on("clientError", (_error, socket) => {
+    socket.destroy();
   });
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -123,8 +137,20 @@ function recommendationPayload() {
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     let data = "";
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve(data);
+    };
+
     req.on("data", (chunk) => (data += chunk));
-    req.on("end", () => resolve(data));
-    req.on("error", reject);
+    req.on("end", finish);
+    req.on("aborted", finish);
+    req.on("error", (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
   });
 }
