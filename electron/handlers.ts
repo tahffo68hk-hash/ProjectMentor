@@ -1,3 +1,4 @@
+import { isCancelledError } from "../shared/ai/chatCompletion";
 import { runInterviewProvider, type ProviderDeps } from "../shared/ai/interviewProvider";
 import { runRecommendationProvider } from "../shared/ai/recommendationProvider";
 import type { DesktopIpcResult } from "../shared/ipc";
@@ -22,10 +23,18 @@ export async function handleInterview(
   try {
     const response = await runInterviewProvider(request, deps);
 
+    if (deps.signal?.aborted) {
+      return failure("CANCELLED", "已取消。");
+    }
+
     return isInterviewApiResponse(response)
       ? success(response)
       : failure("INVALID_RESPONSE", "访谈结果格式不正确。");
-  } catch {
+  } catch (error) {
+    if (isCancelledError(error)) {
+      return failure("CANCELLED", "已取消。");
+    }
+
     return failure("INTERNAL_ERROR", "访谈暂时无法处理，请稍后重试。");
   }
 }
@@ -43,10 +52,18 @@ export async function handleRecommendations(
   try {
     const response = await runRecommendationProvider(request, deps);
 
+    if (deps.signal?.aborted) {
+      return failure("CANCELLED", "已取消。");
+    }
+
     return isRecommendationResponse(response)
       ? success(response)
       : failure("INVALID_RESPONSE", "推荐结果格式不正确。");
-  } catch {
+  } catch (error) {
+    if (isCancelledError(error)) {
+      return failure("CANCELLED", "已取消。");
+    }
+
     return failure("INTERNAL_ERROR", "推荐暂时无法生成，请稍后重试。");
   }
 }
@@ -69,7 +86,7 @@ export function success<T>(data: T): DesktopIpcResult<T> {
 }
 
 export function failure<T>(
-  code: "INVALID_REQUEST" | "INVALID_RESPONSE" | "INTERNAL_ERROR",
+  code: "INVALID_REQUEST" | "INVALID_RESPONSE" | "INTERNAL_ERROR" | "CANCELLED",
   message: string,
 ): DesktopIpcResult<T> {
   return { ok: false, error: { code, message } };

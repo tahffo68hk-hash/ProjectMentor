@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { FetchLike } from "../shared/ai/chatCompletion";
 import { resolveAiConfig, toAiStatus, type LiveAiConfig } from "../shared/ai/config";
 import { runInterviewProvider } from "../shared/ai/interviewProvider";
+import { formatLiveAttempt } from "../shared/ai/attemptNotice";
+import type { LiveAttemptNotice } from "../shared/types";
 import { runRecommendationProvider } from "../shared/ai/recommendationProvider";
 import {
   completionResponse,
@@ -203,6 +205,77 @@ describe("token cap", () => {
     await interviewWith(fetchImpl, { maxTokens: 256 });
 
     expect(JSON.parse(fetchImpl.mock.calls[0][1].body).max_tokens).toBe(256);
+  });
+});
+
+describe("attempt notices and cancel", () => {
+  it("tells the caller about each attempt and the wait between them", async () => {
+    const notices: LiveAttemptNotice[] = [];
+    const result = await runInterviewProvider(interviewRequest("我们会 Python"), {
+      config: liveConfig,
+      fetchImpl: fetchSequence(status(503), ok),
+      onAttempt: (notice) => notices.push(notice),
+    });
+
+    expect(result.source).toBe("ai");
+    expect(notices).toEqual([
+      { attempt: 1, maxAttempts: 3, phase: "request" },
+      {
+        attempt: 1,
+        maxAttempts: 3,
+        phase: "waiting",
+        waitMs: liveConfig.retryBaseDelayMs,
+        reason: "模型接口返回 HTTP 503。",
+      },
+      { attempt: 2, maxAttempts: 3, phase: "request" },
+    ]);
+    expect(formatLiveAttempt(notices[1])).toBe(
+      "第 1/3 次没有成功（模型接口返回 HTTP 503。），1ms 后重试。",
+    );
+    expect(formatLiveAttempt(notices[0])).toBe("正在请求模型（第 1/3 次）。");
+  });
+
+  it("stops during the backoff when cancelled and does not fall back or retry", async () => {
+    const fetchImpl = fetchSequence(status(503), ok);
+    const controller = new AbortController();
+    const started = Date.now();
+
+    // The total budget has to cover the backoff, or the client gives up
+    // immediately and never reaches the waiting phase.
+    await expect(
+      runInterviewProvider(interviewRequest("我们会 Python"), {
+        config: { ...liveConfig, retryBaseDelayMs: 5_000, totalTimeoutMs: 30_000 },
+        fetchImpl,
+        signal: controller.signal,
+        onAttempt: (notice) => {
+          if (notice.phase === "waiting") controller.abort();
+        },
+      }),
+    ).rejects.toMatchObject({ name: "CancelledError", message: "已取消。" });
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
+  it("aborts the current request when cancelled and does not substitute a local reply", async () => {
+    const controller = new AbortController();
+    const fetchImpl = vi.fn<FetchLike>(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+          controller.abort();
+        }),
+    );
+
+    await expect(
+      runInterviewProvider(interviewRequest("我们会 Python"), {
+        config: liveConfig,
+        fetchImpl,
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ name: "CancelledError" });
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 });
 

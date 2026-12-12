@@ -1,7 +1,7 @@
 import { createLocalRecommendationResult } from "../recommendationFallback";
 import type { RecommendationRequest, RecommendationResponse } from "../types";
 import { isRecommendationResponse } from "../validators";
-import { requestJsonCompletion } from "./chatCompletion";
+import { CancelledError, isCancelledError, requestJsonCompletion } from "./chatCompletion";
 import type { ProviderDeps } from "./interviewProvider";
 
 const recommendationInstruction = `
@@ -50,8 +50,10 @@ const recommendationInstruction = `
 
 export async function runRecommendationProvider(
   request: RecommendationRequest,
-  { config, fetchImpl }: ProviderDeps,
+  { config, fetchImpl, signal, onAttempt }: ProviderDeps,
 ): Promise<RecommendationResponse> {
+  if (signal?.aborted) throw new CancelledError();
+
   if (config.mode === "mock") {
     return createLocalRecommendationResult(request.confirmedProfile);
   }
@@ -66,10 +68,14 @@ export async function runRecommendationProvider(
         maxTokens: 4096,
       },
       fetchImpl,
+      { signal, onAttempt },
     );
 
+    if (signal?.aborted) throw new CancelledError();
     return toLiveRecommendationResponse(parsed);
   } catch (error) {
+    if (isCancelledError(error)) throw error;
+
     return {
       ...createLocalRecommendationResult(request.confirmedProfile),
       fallbackReason: error instanceof Error ? error.message : String(error),

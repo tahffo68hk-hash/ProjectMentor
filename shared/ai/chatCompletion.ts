@@ -1,3 +1,4 @@
+import type { LiveAttemptNotice } from "../types";
 import type { LiveAiConfig } from "./config";
 
 export type FetchLike = (
@@ -32,10 +33,29 @@ export class ProviderError extends Error {
   }
 }
 
+export class CancelledError extends Error {
+  readonly cancelled = true;
+
+  constructor() {
+    super("已取消。");
+    this.name = "CancelledError";
+  }
+}
+
+export function isCancelledError(error: unknown): error is CancelledError {
+  return error instanceof CancelledError;
+}
+
+export type CompletionObserver = {
+  signal?: AbortSignal;
+  onAttempt?: (notice: LiveAttemptNotice) => void;
+};
+
 export async function requestJsonCompletion(
   config: LiveAiConfig,
   request: JsonCompletionRequest,
   fetchImpl: FetchLike,
+  observer: CompletionObserver = {},
 ): Promise<unknown> {
   const deadline = Date.now() + config.totalTimeoutMs;
   const body = JSON.stringify({
@@ -50,14 +70,25 @@ export async function requestJsonCompletion(
   });
 
   let content: string;
+  const maxAttempts = config.maxRetries + 1;
 
   for (let attempt = 0; ; attempt += 1) {
+    throwIfCancelled(observer.signal);
     const remaining = deadline - Date.now();
+    observer.onAttempt?.({ attempt: attempt + 1, maxAttempts, phase: "request" });
 
     try {
-      content = await attemptOnce(config, body, fetchImpl, Math.min(config.timeoutMs, remaining));
+      content = await attemptOnce(
+        config,
+        body,
+        fetchImpl,
+        Math.min(config.timeoutMs, Math.max(remaining, 1)),
+        observer.signal,
+      );
       break;
     } catch (error) {
+      if (isCancelledError(error)) throw error;
+
       const failure = toProviderError(error);
       const delay = Math.min(
         failure.retryAfterMs ?? config.retryBaseDelayMs * 2 ** attempt,
@@ -74,9 +105,18 @@ export async function requestJsonCompletion(
           : new ProviderError(`${failure.message}（共尝试 ${attempt + 1} 次）`, false);
       }
 
-      await sleep(delay);
+      observer.onAttempt?.({
+        attempt: attempt + 1,
+        maxAttempts,
+        phase: "waiting",
+        waitMs: delay,
+        reason: failure.message,
+      });
+      await sleep(delay, observer.signal);
     }
   }
+
+  throwIfCancelled(observer.signal);
 
   try {
     return JSON.parse(stripCodeFence(content));
@@ -90,6 +130,7 @@ async function attemptOnce(
   body: string,
   fetchImpl: FetchLike,
   timeoutMs: number,
+  userSignal?: AbortSignal,
 ): Promise<string> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
 
@@ -101,6 +142,9 @@ async function attemptOnce(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const timeoutError = () => new ProviderError(`模型接口在 ${timeoutMs}ms 内没有完成响应。`, true);
+  const stopError = () => (userSignal?.aborted ? new CancelledError() : timeoutError());
+  const onUserAbort = () => controller.abort();
+  userSignal?.addEventListener("abort", onUserAbort);
 
   try {
     let response: Response;
@@ -113,7 +157,7 @@ async function attemptOnce(
         signal: controller.signal,
       });
     } catch (error) {
-      if (controller.signal.aborted) throw timeoutError();
+      if (userSignal?.aborted || controller.signal.aborted) throw stopError();
       throw networkError(error);
     }
 
@@ -127,10 +171,11 @@ async function attemptOnce(
       );
     }
 
-    const text = await readCapped(response, config.maxResponseBytes, controller.signal, timeoutError);
+    const text = await readCapped(response, config.maxResponseBytes, controller.signal, stopError);
     return extractContent(text);
   } finally {
     clearTimeout(timer);
+    userSignal?.removeEventListener("abort", onUserAbort);
   }
 }
 
@@ -138,7 +183,7 @@ async function readCapped(
   response: Response,
   maxBytes: number,
   signal: AbortSignal,
-  onAbort: () => ProviderError,
+  onAbort: () => Error,
 ): Promise<string> {
   const tooLarge = () =>
     new ProviderError(`模型接口响应超过 ${maxBytes} 字节上限，已中止读取。`, false);
@@ -246,6 +291,22 @@ function stripCodeFence(content: string): string {
   return match ? match[1] : content;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  throwIfCancelled(signal);
+
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new CancelledError());
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function throwIfCancelled(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new CancelledError();
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import AiModeBadge from "@/components/AiModeBadge";
 import ChatInput from "@/components/ChatInput";
 import ChatMessage from "@/components/ChatMessage";
@@ -11,7 +11,8 @@ import {
   createLocalInterviewResult,
   pendingProfileToItems,
 } from "@/lib/interviewFallback";
-import { interview } from "@/lib/rendererApi";
+import { formatLiveAttempt } from "@/lib/attemptNotice";
+import { cancelRequest, interview, isCancelError, onLiveAttempt } from "@/lib/rendererApi";
 import {
   emptyTeamProfile,
   mergeConfirmedItems,
@@ -23,8 +24,11 @@ import type {
   InterviewApiResponse,
   PendingProfileItem,
   TeamProfile as TeamProfileType,
+  LiveAttemptNotice,
   TeamProfileSectionKey,
 } from "@/types/chat";
+
+const cancelledReply = "已取消。这次没有生成回复，也没有用本地规则补一条。";
 
 const teamProfileStorageKey = "projectmentor.teamProfile";
 
@@ -110,8 +114,10 @@ export default function ChatPage() {
   const [teamProfile, setTeamProfile] = useState<TeamProfileType>(loadStoredTeamProfile);
   const [pendingItems, setPendingItems] = useState<PendingProfileItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [attemptNotice, setAttemptNotice] = useState<LiveAttemptNotice | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
   const [retryPayload, setRetryPayload] = useState<RetryPayload | null>(null);
+  const requestGeneration = useRef(0);
   const recommendationMissingFields = getRecommendationMissingFields(teamProfile);
   const canViewRecommendations = recommendationMissingFields.length === 0;
 
@@ -123,12 +129,21 @@ export default function ChatPage() {
     window.localStorage.setItem(teamProfileStorageKey, JSON.stringify(teamProfile));
   }, [teamProfile]);
 
+  useEffect(() => {
+    return onLiveAttempt((update) => {
+      if (update.channel === "interview") setAttemptNotice(update.notice);
+    });
+  }, []);
+
   async function requestInterview(payload: RetryPayload) {
+    const generation = ++requestGeneration.current;
     setIsLoading(true);
+    setAttemptNotice(null);
     setErrorMessage("");
 
     try {
       const data: unknown = await interview(payload);
+      if (generation !== requestGeneration.current) return;
 
       if (!isInterviewApiResponse(data)) {
         throw new Error("访谈接口返回格式不正确。");
@@ -145,6 +160,8 @@ export default function ChatPage() {
         setRetryPayload(null);
       }
     } catch (error) {
+      if (generation !== requestGeneration.current || isCancelError(error)) return;
+
       const fallbackResult = createLocalInterviewResult(
         payload.message,
         payload.confirmedProfile,
@@ -158,8 +175,26 @@ export default function ChatPage() {
           : "请求失败，已自动使用本地模拟结果。",
       );
     } finally {
-      setIsLoading(false);
+      if (generation === requestGeneration.current) {
+        setIsLoading(false);
+        setAttemptNotice(null);
+      }
     }
+  }
+
+  function handleCancel() {
+    if (!isLoading) return;
+
+    requestGeneration.current += 1;
+    cancelRequest("interview");
+    setIsLoading(false);
+    setAttemptNotice(null);
+    setErrorMessage("");
+    setRetryPayload(null);
+    setMessages((currentMessages) => [
+      ...currentMessages,
+      { id: Date.now(), role: "mentor", content: cancelledReply },
+    ]);
   }
 
   function applyInterviewResult(result: InterviewApiResponse) {
@@ -288,8 +323,15 @@ export default function ChatPage() {
             ))}
 
             {isLoading ? (
-              <div className="rounded-2xl border border-zinc-200 bg-white px-5 py-4 text-sm text-zinc-500 shadow-sm">
-                正在生成下一条访谈问题...
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white px-5 py-4 text-sm text-zinc-500 shadow-sm">
+                <p>{attemptNotice ? formatLiveAttempt(attemptNotice) : "正在生成下一条访谈问题..."}</p>
+                <button
+                  type="button"
+                  onClick={handleCancel}
+                  className="shrink-0 rounded-lg border border-zinc-300 px-3 py-2 font-medium text-zinc-700 transition hover:bg-zinc-100"
+                >
+                  取消
+                </button>
               </div>
             ) : null}
 

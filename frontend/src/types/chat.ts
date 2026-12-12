@@ -1,9 +1,12 @@
 export type {
   AiStatus,
   ApiChatMessage,
+  CancellableChannel,
   ChatMessage,
   InterviewApiRequest,
   InterviewApiResponse,
+  LiveAttemptNotice,
+  LiveAttemptUpdate,
   MessageRole,
   PendingProfile,
   PendingProfileItem,

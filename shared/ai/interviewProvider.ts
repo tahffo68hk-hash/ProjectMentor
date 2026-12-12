@@ -2,12 +2,20 @@ import { createLocalInterviewResult } from "../interviewFallback";
 import { teamProfileSections } from "../teamProfile";
 import type { InterviewApiRequest, InterviewApiResponse, PendingProfile } from "../types";
 import { isInterviewApiResponse } from "../validators";
-import { requestJsonCompletion, type FetchLike } from "./chatCompletion";
+import type { LiveAttemptNotice } from "../types";
+import {
+  CancelledError,
+  isCancelledError,
+  requestJsonCompletion,
+  type FetchLike,
+} from "./chatCompletion";
 import type { AiConfig } from "./config";
 
 export type ProviderDeps = {
   config: AiConfig;
   fetchImpl: FetchLike;
+  signal?: AbortSignal;
+  onAttempt?: (notice: LiveAttemptNotice) => void;
 };
 
 const interviewInstruction = `
@@ -48,8 +56,10 @@ const interviewInstruction = `
 
 export async function runInterviewProvider(
   request: InterviewApiRequest,
-  { config, fetchImpl }: ProviderDeps,
+  { config, fetchImpl, signal, onAttempt }: ProviderDeps,
 ): Promise<InterviewApiResponse> {
+  if (signal?.aborted) throw new CancelledError();
+
   if (config.mode === "mock") {
     return createLocalInterviewResult(request.message, request.confirmedProfile);
   }
@@ -68,10 +78,14 @@ export async function runInterviewProvider(
         maxTokens: 1024,
       },
       fetchImpl,
+      { signal, onAttempt },
     );
 
+    if (signal?.aborted) throw new CancelledError();
     return toLiveInterviewResponse(parsed);
   } catch (error) {
+    if (isCancelledError(error)) throw error;
+
     return {
       ...createLocalInterviewResult(request.message, request.confirmedProfile),
       fallbackReason: error instanceof Error ? error.message : String(error),

@@ -1,13 +1,15 @@
 import type {
   AiStatus,
+  CancellableChannel,
   InterviewApiRequest,
   InterviewApiResponse,
+  LiveAttemptUpdate,
   RecommendationRequest,
   RecommendationResponse,
 } from "./types";
 
 export type DesktopIpcError = {
-  code: "INVALID_REQUEST" | "INVALID_RESPONSE" | "INTERNAL_ERROR";
+  code: "INVALID_REQUEST" | "INVALID_RESPONSE" | "INTERNAL_ERROR" | "CANCELLED";
   message: string;
 };
 
@@ -22,4 +24,6 @@ export type ProjectMentorDesktopApi = {
   getRecommendations(
     request: RecommendationRequest,
   ): Promise<RecommendationResponse>;
+  cancelRequest(channel: CancellableChannel): void;
+  onLiveAttempt(listener: (update: LiveAttemptUpdate) => void): () => void;
 };

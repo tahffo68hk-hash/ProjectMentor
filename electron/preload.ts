@@ -2,8 +2,10 @@ import { contextBridge, ipcRenderer } from "electron";
 import type { DesktopIpcResult, ProjectMentorDesktopApi } from "../shared/ipc";
 import type {
   AiStatus,
+  CancellableChannel,
   InterviewApiRequest,
   InterviewApiResponse,
+  LiveAttemptUpdate,
   RecommendationRequest,
   RecommendationResponse,
 } from "../shared/types";
@@ -17,6 +19,14 @@ const projectMentorApi: ProjectMentorDesktopApi = {
     request: RecommendationRequest,
   ): Promise<RecommendationResponse> =>
     invokeDesktop("projectmentor:recommendations", request),
+  cancelRequest: (channel: CancellableChannel): void => {
+    void ipcRenderer.invoke("projectmentor:cancel", channel);
+  },
+  onLiveAttempt: (listener: (update: LiveAttemptUpdate) => void): (() => void) => {
+    const wrapped = (_event: unknown, update: LiveAttemptUpdate): void => listener(update);
+    ipcRenderer.on("projectmentor:live-attempt", wrapped);
+    return () => ipcRenderer.removeListener("projectmentor:live-attempt", wrapped);
+  },
 };
 
 contextBridge.exposeInMainWorld("projectMentor", projectMentorApi);

@@ -94,6 +94,21 @@ export type AiStatus =
   | { mode: "mock"; reason: string }
   | { mode: "live"; model: string; baseUrl: string };
 
+export type LiveAttemptNotice = {
+  attempt: number;
+  maxAttempts: number;
+  phase: "request" | "waiting";
+  waitMs?: number;
+  reason?: string;
+};
+
+export type CancellableChannel = "interview" | "recommendations";
+
+export type LiveAttemptUpdate = {
+  channel: CancellableChannel;
+  notice: LiveAttemptNotice;
+};
+
 export type SelectedProject = {
   recommendation: ProjectRecommendation;
   selectedAt: string;

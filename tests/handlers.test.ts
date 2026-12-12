@@ -49,6 +49,25 @@ describe("desktop IPC handlers", () => {
     expect(result.ok && result.data.source).toBe("ai");
   });
 
+  it("cancels before any model call and does not return a local interview", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const fetchImpl = vi.fn<FetchLike>();
+
+    const result = await handleInterview(interviewRequest("我们会 Python"), {
+      config: liveConfig,
+      fetchImpl,
+      signal: controller.signal,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      error: { code: "CANCELLED", message: "已取消。" },
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(JSON.stringify(result)).not.toContain("Python");
+  });
+
   it("rejects a recommendation request without a profile", async () => {
     const result = await handleRecommendations({}, {
       config: mockConfig,
